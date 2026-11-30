@@ -1,5 +1,5 @@
 """
-heatmap_absolute_value_matched_scheme_heat_capacity.py
+dynamic_heatmaps.py
 
 Run the steady-state Pyomo model over any two selected parameters and save two
 figures from the same sweep dataframe:
@@ -24,10 +24,25 @@ Outputs:
     - cycle_count_matched_<x>_vs_<y>.png
 
 No PDF files are created.
+
+How to run
+----------
+Preferred: edit and run the wrapper file run_heatmaps.py, which builds a
+SweepConfig and calls run(config). From your own code / a notebook:
+
+    from heatmap_absolute_value_matched_scheme_heat_capacity import SweepConfig, run
+    cfg = SweepConfig(model_path="model.py",
+                      x_param="li_price", x_values=[40, 70, 100],
+                      y_param="water_price", y_values=[0.5, 1.0, 2.0])
+    df = run(cfg)
+
+The old command-line interface still works if you run this file directly.
 """
 
 import argparse
 import contextlib
+import dataclasses
+from dataclasses import dataclass
 import importlib.util
 import inspect
 import io
@@ -58,16 +73,24 @@ ENERGY_TOL = 1e-6
 LI_PRICE_BASE = 70.0
 WATER_PRICE_BASE = 1.0
 SALT_PRICE_BASE = 0.01
+# SALT_PRICE_BASE = 0.0
 ELEC_PRICE_BASE = 0.10
 
 RO_ELEC_REQ_BASE = 1.5
+# RO_ELEC_REQ_BASE = 4.5
 MED_ELEC_REQ_BASE = 1.0
 ED_ELEC_REQ_BASE = 5.0
+# ED_ELEC_REQ_BASE = 3.5
+CRY_ELEC_REQ_BASE = 1.0
 
 CAPEX_RO_BASE = 700.0
 CAPEX_MED_BASE = 2000.0
 CAPEX_ED_BASE = 1000.0
 CAPEX_CRY_BASE = 3000.0
+# CAPEX_RO_BASE = 500.0
+# CAPEX_MED_BASE = 900.0
+# CAPEX_ED_BASE = 200.0
+# CAPEX_CRY_BASE = 950.0
 
 
 # =============================================================================
@@ -214,6 +237,13 @@ PARAM_SPECS = {
         "mode": "mult_from_base",
         "base": ED_ELEC_REQ_BASE,
     },
+    "cry_elec_req": {
+        "label": "CRY electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",
+        "fixed_arg": "cry_elec_req",
+        "model_kw": "cry_elec_req_mult",
+        "mode": "mult_from_base",
+        "base": CRY_ELEC_REQ_BASE,
+    },
     "li_price_mult": {
         "label": "Lithium price multiplier",
         "fixed_arg": "li_price_mult",
@@ -309,10 +339,93 @@ PARAM_SPECS = {
 
 
 # =============================================================================
-# Arguments
+# Configuration
 # =============================================================================
 
-def parse_args():
+@dataclass
+class SweepConfig:
+    """
+    All settings for one sweep. Replaces the old argparse Namespace; every
+    plotting/sweep function reads these as attributes (args.x_param, etc.).
+
+    Fixed values (li_price, capex_ro, ...) are used for any parameter that is
+    NOT on the x or y axis.
+    """
+
+    # --- Required -----------------------------------------------------------
+    model_path: str
+    x_param: str
+    x_values: list
+    y_param: str
+    y_values: list
+
+    # --- Output -------------------------------------------------------------
+    outdir: str = "heatmap_absolute_value_heat_share_matched_outputs"
+
+    # --- Fixed values, absolute units --------------------------------------
+    li_price: float = LI_PRICE_BASE
+    water_price: float = WATER_PRICE_BASE
+    elec_price: float = ELEC_PRICE_BASE
+    salt_price: float = SALT_PRICE_BASE
+    ro_elec_req: float = RO_ELEC_REQ_BASE
+    med_elec_req: float = MED_ELEC_REQ_BASE
+    ed_elec_req: float = ED_ELEC_REQ_BASE
+    cry_elec_req: float = CRY_ELEC_REQ_BASE
+    capex_ro: float = CAPEX_RO_BASE
+    capex_med: float = CAPEX_MED_BASE
+    capex_ed: float = CAPEX_ED_BASE
+    capex_cry: float = CAPEX_CRY_BASE
+
+    # --- Fixed values, multipliers -----------------------------------------
+    li_price_mult: float = 1.0
+    water_price_mult: float = 1.0
+    ro_elec_req_mult: float = 1.0
+    med_elec_req_mult: float = 1.0
+    ed_elec_req_mult: float = 1.0
+    cry_elec_req_mult: float = 1.0
+    capex_ro_mult: float = 1.0
+    capex_med_mult: float = 1.0
+    capex_ed_mult: float = 1.0
+    capex_cry_mult: float = 1.0
+
+    # --- Thresholds ---------------------------------------------------------
+    flow_tol: float = FLOW_TOL
+    energy_tol: float = ENERGY_TOL
+
+    # --- Plot / run options -------------------------------------------------
+    font_size: float = 14
+    show_title: bool = False
+    show_times_symbol: bool = False
+    verbose_model_output: bool = False
+    debug: bool = False
+
+    def __post_init__(self):
+        valid = sorted(PARAM_SPECS.keys())
+        for name in ("x_param", "y_param"):
+            val = getattr(self, name)
+            if val not in PARAM_SPECS:
+                raise ValueError(
+                    f"{name}={val!r} is not a known sweep parameter. "
+                    f"Choose from: {', '.join(valid)}"
+                )
+        if self.x_param == self.y_param:
+            raise ValueError("x_param and y_param must be different.")
+
+        self.x_values = [float(v) for v in self.x_values]
+        self.y_values = [float(v) for v in self.y_values]
+        if not self.x_values or not self.y_values:
+            raise ValueError("x_values and y_values must each contain at least one value.")
+
+        self.model_path = str(pathlib.Path(self.model_path).expanduser())
+        self.outdir = str(pathlib.Path(self.outdir).expanduser())
+
+
+# =============================================================================
+# Optional command-line interface (kept for backwards compatibility)
+# =============================================================================
+
+def config_from_cli(argv=None):
+    """Parse command-line arguments into a SweepConfig."""
     parser = argparse.ArgumentParser(
         description=(
             "Run steady-state ZLD model sweeps and create a heat-share plot "
@@ -360,7 +473,7 @@ def parse_args():
     parser.add_argument("--verbose-model-output", action="store_true")
     parser.add_argument("--debug", action="store_true")
 
-    return parser.parse_args()
+    return SweepConfig(**vars(parser.parse_args(argv)))
 
 
 # =============================================================================
@@ -518,6 +631,15 @@ def accepted_main_kwargs(main_func, candidate_kwargs):
     accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
     if accepts_kwargs:
         return candidate_kwargs.copy()
+
+    dropped = sorted(key for key in candidate_kwargs if key not in params)
+    if dropped and not getattr(accepted_main_kwargs, "_warned", False):
+        print(
+            "    WARNING: the model's main() does not accept these arguments, so they "
+            f"are being ignored: {', '.join(dropped)}\n"
+            "    If one of them is a swept parameter, every cell will look the same."
+        )
+        accepted_main_kwargs._warned = True
     return {key: val for key, val in candidate_kwargs.items() if key in params}
 
 
@@ -1271,20 +1393,22 @@ def plot_cycle_count_heatmap(df, args):
 # Main
 # =============================================================================
 
-def main():
-    args = parse_args()
-    if args.x_param == args.y_param:
-        raise ValueError("x-param and y-param must be different.")
-
-    df = run_sweep(args)
+def run(config):
+    """Run the sweep described by a SweepConfig, save all figures, return the dataframe."""
+    df = run_sweep(config)
 
     # Save all figures from the same dataframe. Use these together.
-    plot_scheme_heatmap(df, args)
-    plot_heat_share_stacked_cells(df, args)
-    plot_process_capacity_heatmaps(df, args)
-    plot_cycle_count_heatmap(df, args)
+    plot_scheme_heatmap(df, config)
+    plot_heat_share_stacked_cells(df, config)
+    plot_process_capacity_heatmaps(df, config)
+    plot_cycle_count_heatmap(df, config)
 
     print("\nDone.")
+    return df
+
+
+def main(argv=None):
+    run(config_from_cli(argv))
 
 
 if __name__ == "__main__":

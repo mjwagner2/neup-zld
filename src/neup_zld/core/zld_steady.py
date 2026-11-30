@@ -31,8 +31,16 @@ Perturbation 9: 10x MED electricity use, RO up to 4.6 electricity. No active lin
 
 """
 
-def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
-
+# def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
+def main(Li_price=70, ED_elec_req=3.5, RO_elec_req=4.5, MED_elec_req=1.0,
+         water_price=1.0, elec_price=0.1, salt_price=0.0,
+         li_price_mult=1.0, water_price_mult=1.0,
+         ro_elec_req_mult=1.0, med_elec_req_mult=1.0, ed_elec_req_mult=1.0, cry_elec_req_mult=1.0,
+         capex_ro_mult=1.0, capex_med_mult=1.0, capex_ed_mult=1.0, capex_cry_mult=1.0,
+        #  return_model=False):
+         med_heat_req=25.0, cry_heat_req=90.0, cry_elec_req=3.5,
+         return_model=False):
+    
     # build model
     
     model = pyo.ConcreteModel()
@@ -79,11 +87,15 @@ def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
 
     
     # commodity pricing [$/m3], [$/kWh], [$/kg], [$/kg]
-    model.Price_water         = pyo.Param(initialize=1.0)    
-    model.Price_elec          = pyo.Param(initialize=0.1)    
-    model.Price_li            = pyo.Param(initialize=Li_price) 
-    model.Price_salt          = pyo.Param(initialize=0.0)    
-    
+    # model.Price_water         = pyo.Param(initialize=1.0)    
+    # model.Price_elec          = pyo.Param(initialize=0.1)    
+    # model.Price_li            = pyo.Param(initialize=Li_price) 
+    # model.Price_salt          = pyo.Param(initialize=0.0)    
+    model.Price_water         = pyo.Param(initialize=water_price * water_price_mult)
+    model.Price_elec          = pyo.Param(initialize=elec_price)
+    model.Price_li            = pyo.Param(initialize=Li_price * li_price_mult)
+    model.Price_salt          = pyo.Param(initialize=salt_price)
+
     
     # power cycle [kg/s], [kJ/kg], [kW/kg/s], [kW]
     model.M_dot_max           = pyo.Param(initialize=67.07)  
@@ -100,8 +112,12 @@ def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
     
     # capex costs [$/kw], [$/m3/d]
     model.K_cycle             = pyo.Param(initialize=6000)   
-    model.K_process           = pyo.Param(model.processes, initialize={'RO': 500.0,'MED': 900.0,'ED': 200.0, 'CRY': 950.0})
-
+    # model.K_process           = pyo.Param(model.processes, initialize={'RO': 500.0,'MED': 900.0,'ED': 200.0, 'CRY': 950.0})
+    model.K_process           = pyo.Param(model.processes, initialize={'RO':  500.0 * capex_ro_mult,
+                                                                       'MED': 900.0 * capex_med_mult,
+                                                                       'ED':  200.0 * capex_ed_mult,
+                                                                       'CRY': 950.0 * capex_cry_mult})
+    
     
     # time conversions [s/h], [h/yr], [h/d], [yr]
     model.T_hour_to_sec       = pyo.Param(initialize=3600)   
@@ -121,8 +137,13 @@ def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
     
         
     # energy consumption [$/kWhe], [$/kWhth]
-    model.Elec_required       = pyo.Param(model.processes, initialize={'RO': RO_elec_req, 'MED': MED_elec_req, 'ED': ED_elec_req,'CRY': 3.5})                                                 
-    model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0,  'MED': 25.0 ,'ED': 0.0, 'CRY': 90})                                                 
+    # model.Elec_required       = pyo.Param(model.processes, initialize={'RO': RO_elec_req, 'MED': MED_elec_req, 'ED': ED_elec_req,'CRY': 3.5})
+    model.Elec_required       = pyo.Param(model.processes, initialize={'RO':  RO_elec_req  * ro_elec_req_mult,
+                                                                       'MED': MED_elec_req * med_elec_req_mult,
+                                                                       'ED':  ED_elec_req  * ed_elec_req_mult,
+                                                                       'CRY': cry_elec_req * cry_elec_req_mult,})                                        
+    model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0,  'MED': 31.0 ,'ED': 0.0, 'CRY': 100.0})
+    # model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0, 'MED': med_heat_req, 'ED': 0.0, 'CRY': cry_heat_req})                                        
 
 
     
@@ -581,7 +602,8 @@ def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
             print(f"  Profit = {pyo.value(model.obj):,.2f} $")
         except:
             print("  Profit = not solved")
-    
+    if return_model:
+        return model
     return(float(safe_val(model.f_li_recovered)),float(safe_val(model.v_dot_in['MED'])),float(safe_val(model.v_dot_in['RO'])))
 
 if __name__ == "__main__":
