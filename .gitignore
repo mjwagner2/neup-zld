@@ -11,6 +11,7 @@ src/neup_zld/results
 liz_graphics/
 _archive_files/
 results/
+plotting/outputs
 
 ## Python .gitignore template file defaults:
 
