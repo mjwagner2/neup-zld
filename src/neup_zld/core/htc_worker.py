@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pandas as pd
 import pyomo.environ as pyo
-from pyomo.opt import SolverStatus, TerminationCondition
 import subprocess
 
 
@@ -25,6 +24,7 @@ def save_debug_file(path, outdir):
 
 
 from zld_dynamic import build_model
+from helpers import check_solve
 
 
 def write_dispatch_csv(model_disp, hourly_filename):
@@ -125,25 +125,6 @@ def get_series(path_options, column_name, n_expected=None):
         f"Could not find any of these files: {path_options}"
     )
 
-
-def check_solve(results, label):
-    print(f"{label} solver status: {results.solver.status}")
-    print(f"{label} termination condition: {results.solver.termination_condition}")
-
-    if results.solver.status != SolverStatus.ok:
-        raise RuntimeError(
-            f"{label} solve failed: solver status = {results.solver.status}"
-        )
-
-    if results.solver.termination_condition not in {
-        TerminationCondition.optimal,
-        TerminationCondition.locallyOptimal,
-        TerminationCondition.feasible,
-    }:
-        raise RuntimeError(
-            f"{label} solve did not return a usable solution: "
-            f"{results.solver.termination_condition}"
-        )
 
 
 def main():

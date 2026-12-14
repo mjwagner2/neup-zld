@@ -1,5 +1,6 @@
 # import necessary packages
 import pyomo.environ as pyo
+from helpers import check_solve
 
 
 
@@ -621,6 +622,8 @@ def main(return_model=False, **overrides):
             print(f"  Profit = {pyo.value(model.obj):,.2f} $")
         except:
             print("  Profit = not solved")
+
+        helpers.check_solve(results, "Steady_model")
     if return_model:
         return model
     return(float(safe_val(model.f_li_recovered)),float(safe_val(model.v_dot_in['MED'])),float(safe_val(model.v_dot_in['RO'])))

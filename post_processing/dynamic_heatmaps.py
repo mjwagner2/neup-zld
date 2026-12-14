@@ -417,7 +417,9 @@ def load_steady_model(model_path):
     model_path = pathlib.Path(model_path).resolve()
     if not model_path.exists():
         raise FileNotFoundError(f"Model file not found: {model_path}")
-
+    # Let the model import sibling modules by plain name.
+    if str(model_path.parent) not in sys.path:
+        sys.path.insert(0, str(model_path.parent))
     module_name = f"steady_model_{abs(hash(str(model_path)))}"
     spec = importlib.util.spec_from_file_location(module_name, model_path)
     mod = importlib.util.module_from_spec(spec)
@@ -679,6 +681,8 @@ def extract_run_row(result, args, x_value, y_value, selected_values, model_kwarg
         row["model_found"] = False
         row["error"] = "Could not unwrap model"
         row.update(extract_common_values(None))
+        row["scheme"] = "Error"
+        row["route_from_links"] = "Error"
         return row
 
     row["model_found"] = True
@@ -746,6 +750,8 @@ def run_sweep(args):
                     "error": str(exc),
                 }
                 row.update(extract_common_values(None))
+                row["scheme"] = "Error"
+                row["route_from_links"] = "Error"
             rows.append(row)
 
     df = pd.DataFrame(rows)
@@ -833,7 +839,7 @@ def plot_scheme_heatmap(df, args):
     z = np.full((len(y_vals), len(x_vals)), np.nan)
     for i, y_value in enumerate(y_vals):
         for j, x_value in enumerate(x_vals):
-            subset = df[np.isclose(df["y_value"], y_value) & np.isclose(df["x_value"], x_value)]
+            subset = df[np.iscloe(df["y_value"], y_value) & np.isclose(df["x_value"], x_value)]
             if subset.empty:
                 continue
             scheme = subset.iloc[0]["scheme"]
