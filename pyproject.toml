@@ -23,11 +23,11 @@ classifiers = [
 
 dependencies = [
     "openpyxl",
-    "pyomo",
+    "pyomo"==6.10.1,
     "numpy",
     "scipy",
     "CoolProp",
-    "gurobipy",
+    "gurobipy"==13.0.3,
     "pandas",
     "matplotlib"
 ]
