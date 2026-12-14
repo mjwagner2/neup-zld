@@ -12,7 +12,7 @@ arguments = --job_id $(job_id) --group $(group) --des_file $(des_file) --disp_fi
 
 should_transfer_files = YES
 when_to_transfer_output = ON_EXIT
-transfer_input_files = src/
+transfer_input_files = src/neup_zld/
 transfer_output_files = results
 
 log    = logs/job_$(group)_$(job_id).log

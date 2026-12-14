@@ -36,7 +36,7 @@ def write_dispatch_csv(model_disp, hourly_filename):
         header = [
             "hour",
             "hot_tes_kWh",
-            "cold_tes_kWh",
+            "cold_tes_kWh"
             "elec_sold_kWe",
             "elec_gen_kWe",
             "m_dot_extract_kg_s",
@@ -208,8 +208,8 @@ def main():
      # Load data
     elec_des = get_series(
         [
-            os.path.join("data_lmp", f"lmp_{args.des_file}.csv"),
-            os.path.join("data", "data_lmp", f"lmp_{args.des_file}.csv"),
+            os.path.join("core/data_lmp", f"lmp_{args.des_file}.csv"),
+            os.path.join("core/data", "data_lmp", f"lmp_{args.des_file}.csv"),
         ],
         "LMP",
         n_expected=24,
@@ -217,8 +217,8 @@ def main():
 
     elec_disp = get_series(
         [
-            os.path.join("data_lmp", f"lmp_{args.disp_file}.csv"),
-            os.path.join("data", "data_lmp", f"lmp_{args.disp_file}.csv"),
+            os.path.join("core/data_lmp", f"lmp_{args.disp_file}.csv"),
+            os.path.join("core/data", "data_lmp", f"lmp_{args.disp_file}.csv"),
         ],
         "LMP",
         n_expected=8760,
@@ -226,8 +226,8 @@ def main():
 
     eff_des = get_series(
         [
-            os.path.join("data_effic", f"effic_{args.des_file}.csv"),
-            os.path.join("data", "data_effic", f"effic_{args.des_file}.csv"),
+            os.path.join("core/data_effic", f"effic_{args.des_file}.csv"),
+            os.path.join("core/data", "data_effic", f"effic_{args.des_file}.csv"),
         ],
         "Efficiency",
         n_expected=24,
@@ -235,8 +235,8 @@ def main():
 
     eff_disp = get_series(
         [
-            os.path.join("data_effic", f"effic_{args.disp_file}.csv"),
-            os.path.join("data", "data_effic", f"effic_{args.disp_file}.csv"),
+            os.path.join("core/data_effic", f"effic_{args.disp_file}.csv"),
+            os.path.join("core/data", "data_effic", f"effic_{args.disp_file}.csv"),
         ],
         "Efficiency",
         n_expected=8760,

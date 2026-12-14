@@ -125,8 +125,8 @@ def add_process_params(
        
 
        # seawater composition (units: kg/m^3)
-       model.Conc_sw = pyo.Param(model.ions, initialize={'Li': 0.00017, 'S': 0.885, 'Mg': 1.35, 'Na': 10.5, 'Cl': 19.0})  # Concentrations from single soruce (doi:10.1016/S0422-9894(08)70762-1)
-    #    model.Conc_sw = pyo.Param(model.ions, initialize={'Li': 0.00018, 'Na': 10.8, 'Cl': 19.3}) # Old concentrations before magnesium addition
+    #    model.Conc_sw = pyo.Param(model.ions, initialize={'Li': 0.00017, 'S': 0.885, 'Mg': 1.35, 'Na': 10.5, 'Cl': 19.0})  # Concentrations from single soruce (doi:10.1016/S0422-9894(08)70762-1)
+       model.Conc_sw = pyo.Param(model.ions, initialize={'Li': 0.00018, 'Na': 10.8, 'Cl': 19.3}) # Old concentrations before magnesium addition
        
        
        # base electricity requirements (units: kWh-e/m^3)
