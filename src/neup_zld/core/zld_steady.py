@@ -31,15 +31,40 @@ Perturbation 9: 10x MED electricity use, RO up to 4.6 electricity. No active lin
 
 """
 
-# def main(Li_price=70,ED_elec_req=3.5,RO_elec_req=4.5,MED_elec_req=1.0):
-def main(Li_price=70, ED_elec_req=3.5, RO_elec_req=4.5, MED_elec_req=1.0,
-         water_price=1.0, elec_price=0.1, salt_price=0.0,
-         li_price_mult=1.0, water_price_mult=1.0,
-         ro_elec_req_mult=1.0, med_elec_req_mult=1.0, ed_elec_req_mult=1.0, cry_elec_req_mult=1.0,
-         capex_ro_mult=1.0, capex_med_mult=1.0, capex_ed_mult=1.0, capex_cry_mult=1.0,
-        #  return_model=False):
-         med_heat_req=25.0, cry_heat_req=90.0, cry_elec_req=3.5,
-         return_model=False):
+# Default parameter values: the ONLY place base values are defined.
+# Pass any of these names to main() to override them, e.g. main(li_price=500).
+
+DEFAULTS = {
+    # commodity prices
+    "water_price":  1.0,  # [$/m3]
+    "elec_price":   0.1,  # [$/kWh-e]
+    "li_price":     70.0, # [$/kg]
+    "salt_price":   0.01, # [$/kg]
+
+    # electricity requirement 
+    "ro_elec_req":  1.5, # [kWh-e/m3]
+    "med_elec_req": 1.0, # [kWh-e/m3]
+    "ed_elec_req":  5.0, # [kWh-e/m3]
+    "cry_elec_req": 1.0, # [kWh-e/m3]
+
+    # heat requirement
+    "med_heat_req": 31.0,  # [kWh-th/m3]
+    "cry_heat_req": 100.0, # [kWh-th/m3]
+
+    # process capex
+    "capex_ro":     700.0,  # [$/(m3/d)]
+    "capex_med":    2000.0, # [$/(m3/d)]
+    "capex_ed":     1000.0, # [$/(m3/d)]
+    "capex_cry":    3000.0, # [$/(m3/d)]
+}
+
+
+def main(return_model=False, **overrides):
+
+    unknown = set(overrides) - set(DEFAULTS)
+    if unknown:
+        raise ValueError(f"Unknown parameter(s): {sorted(unknown)}. Valid names: {sorted(DEFAULTS)}")
+    params = {**DEFAULTS, **overrides}
     
     # build model
     
@@ -91,10 +116,10 @@ def main(Li_price=70, ED_elec_req=3.5, RO_elec_req=4.5, MED_elec_req=1.0,
     # model.Price_elec          = pyo.Param(initialize=0.1)    
     # model.Price_li            = pyo.Param(initialize=Li_price) 
     # model.Price_salt          = pyo.Param(initialize=0.0)    
-    model.Price_water         = pyo.Param(initialize=water_price * water_price_mult)
-    model.Price_elec          = pyo.Param(initialize=elec_price)
-    model.Price_li            = pyo.Param(initialize=Li_price * li_price_mult)
-    model.Price_salt          = pyo.Param(initialize=salt_price)
+    model.Price_water         = pyo.Param(initialize=params["water_price"])
+    model.Price_elec          = pyo.Param(initialize=params["elec_price"])
+    model.Price_li            = pyo.Param(initialize=params["li_price"])
+    model.Price_salt          = pyo.Param(initialize=params["salt_price"])
 
     
     # power cycle [kg/s], [kJ/kg], [kW/kg/s], [kW]
@@ -113,10 +138,7 @@ def main(Li_price=70, ED_elec_req=3.5, RO_elec_req=4.5, MED_elec_req=1.0,
     # capex costs [$/kw], [$/m3/d]
     model.K_cycle             = pyo.Param(initialize=6000)   
     # model.K_process           = pyo.Param(model.processes, initialize={'RO': 500.0,'MED': 900.0,'ED': 200.0, 'CRY': 950.0})
-    model.K_process           = pyo.Param(model.processes, initialize={'RO':  500.0 * capex_ro_mult,
-                                                                       'MED': 900.0 * capex_med_mult,
-                                                                       'ED':  200.0 * capex_ed_mult,
-                                                                       'CRY': 950.0 * capex_cry_mult})
+    model.K_process           = pyo.Param(model.processes, initialize={'RO': params["capex_ro"], 'MED': params["capex_med"], 'ED': params["capex_ed"], 'CRY': params["capex_cry"]})
     
     
     # time conversions [s/h], [h/yr], [h/d], [yr]
@@ -138,12 +160,9 @@ def main(Li_price=70, ED_elec_req=3.5, RO_elec_req=4.5, MED_elec_req=1.0,
         
     # energy consumption [$/kWhe], [$/kWhth]
     # model.Elec_required       = pyo.Param(model.processes, initialize={'RO': RO_elec_req, 'MED': MED_elec_req, 'ED': ED_elec_req,'CRY': 3.5})
-    model.Elec_required       = pyo.Param(model.processes, initialize={'RO':  RO_elec_req  * ro_elec_req_mult,
-                                                                       'MED': MED_elec_req * med_elec_req_mult,
-                                                                       'ED':  ED_elec_req  * ed_elec_req_mult,
-                                                                       'CRY': cry_elec_req * cry_elec_req_mult,})                                        
-    model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0,  'MED': 31.0 ,'ED': 0.0, 'CRY': 100.0})
-    # model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0, 'MED': med_heat_req, 'ED': 0.0, 'CRY': cry_heat_req})                                        
+    model.Elec_required       = pyo.Param(model.processes, initialize={'RO': params["ro_elec_req"], 'MED': params["med_elec_req"], 'ED': params["ed_elec_req"], 'CRY': params["cry_elec_req"]})                                       
+    # model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0,  'MED': 25.0 ,'ED': 0.0, 'CRY': 90.0})
+    model.Q_required          = pyo.Param(model.processes, initialize={'RO': 0.0, 'MED': params["med_heat_req"], 'ED': 0.0, 'CRY': params["cry_heat_req"]})                                        
 
 
     

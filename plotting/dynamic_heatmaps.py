@@ -1,12 +1,13 @@
 """
 dynamic_heatmaps.py
 
-Run the steady-state Pyomo model over any two selected parameters and save two
+Run the steady-state Pyomo model over any two selected parameters and save
 figures from the same sweep dataframe:
 
     1. selected-route heatmap
     2. heat-source stacked-cell heatmap
     3. matched process-capacity heatmaps
+    4. cycle-count heatmap
 
 The heat-source plot is filtered using the same selected-route label as the
 route heatmap. Cells labeled None or RO are left blank. Cells whose selected
@@ -16,6 +17,16 @@ of total process heat supplied by C1-C7.
 This avoids mismatches caused by tiny q_used or v_dot_in artifacts in inactive
 thermal processes.
 
+Base parameter values are NOT defined here. They live only in the model's
+DEFAULTS dictionary. This script sends the model only the swept values and any
+overrides; "_mult" parameters are scaled from the model's DEFAULTS.
+
+How to run
+----------
+Preferred: edit and run run_heatmaps.py, which builds SweepConfig objects and
+calls run(config). The command-line interface still works if you run this file
+directly.
+
 Outputs:
     - steady_state_sweep_results.csv
     - scheme_heatmap_matched_<x>_vs_<y>.png
@@ -24,27 +35,12 @@ Outputs:
     - cycle_count_matched_<x>_vs_<y>.png
 
 No PDF files are created.
-
-How to run
-----------
-Preferred: edit and run the wrapper file run_heatmaps.py, which builds a
-SweepConfig and calls run(config). From your own code / a notebook:
-
-    from heatmap_absolute_value_matched_scheme_heat_capacity import SweepConfig, run
-    cfg = SweepConfig(model_path="model.py",
-                      x_param="li_price", x_values=[40, 70, 100],
-                      y_param="water_price", y_values=[0.5, 1.0, 2.0])
-    df = run(cfg)
-
-The old command-line interface still works if you run this file directly.
 """
 
 import argparse
 import contextlib
-import dataclasses
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import importlib.util
-import inspect
 import io
 import pathlib
 import sys
@@ -64,33 +60,6 @@ import pandas as pd
 
 FLOW_TOL = 10.0
 ENERGY_TOL = 1e-6
-
-
-# =============================================================================
-# Nominal absolute values
-# =============================================================================
-
-LI_PRICE_BASE = 70.0
-WATER_PRICE_BASE = 1.0
-SALT_PRICE_BASE = 0.01
-# SALT_PRICE_BASE = 0.0
-ELEC_PRICE_BASE = 0.10
-
-RO_ELEC_REQ_BASE = 1.5
-# RO_ELEC_REQ_BASE = 4.5
-MED_ELEC_REQ_BASE = 1.0
-ED_ELEC_REQ_BASE = 5.0
-# ED_ELEC_REQ_BASE = 3.5
-CRY_ELEC_REQ_BASE = 1.0
-
-CAPEX_RO_BASE = 700.0
-CAPEX_MED_BASE = 2000.0
-CAPEX_ED_BASE = 1000.0
-CAPEX_CRY_BASE = 3000.0
-# CAPEX_RO_BASE = 500.0
-# CAPEX_MED_BASE = 900.0
-# CAPEX_ED_BASE = 200.0
-# CAPEX_CRY_BASE = 950.0
 
 
 # =============================================================================
@@ -186,155 +155,39 @@ SCHEME_COLOR_MAP = {
 # =============================================================================
 # Sweep parameter definitions
 # =============================================================================
+#
+# "model_kw" is the name of the model's DEFAULTS entry that the parameter sets.
+#   mode "direct": the value is sent to the model as-is (absolute units).
+#   mode "mult":   the value is a multiplier on the model's DEFAULTS value.
+#
+# Any other name in the model's DEFAULTS can also be swept or overridden; it is
+# treated as "direct" and labeled with its own name.
 
 PARAM_SPECS = {
-    "li_price": {
-        "label": "Lithium price ($/kg)",
-        "fixed_arg": "li_price",
-        "model_kw": "li_price_mult",
-        "mode": "mult_from_base",
-        "base": LI_PRICE_BASE,
-    },
-    "water_price": {
-        "label": "Water price (\\$/m$^3$)",
-        "fixed_arg": "water_price",
-        "model_kw": "water_price_mult",
-        "mode": "mult_from_base",
-        "base": WATER_PRICE_BASE,
-    },
-    "elec_price": {
-        "label": "Electricity price (\\$/kWh$_\\mathrm{e}$)",
-        "fixed_arg": "elec_price",
-        "model_kw": "elec_price",
-        "mode": "direct",
-        "base": None,
-    },
-    "salt_price": {
-        "label": "Salt price (\\$/kg)",
-        "fixed_arg": "salt_price",
-        "model_kw": "salt_price",
-        "mode": "direct",
-        "base": None,
-    },
-    "ro_elec_req": {
-        "label": "RO electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",
-        "fixed_arg": "ro_elec_req",
-        "model_kw": "ro_elec_req_mult",
-        "mode": "mult_from_base",
-        "base": RO_ELEC_REQ_BASE,
-    },
-    "med_elec_req": {
-        "label": "MED electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",
-        "fixed_arg": "med_elec_req",
-        "model_kw": "med_elec_req_mult",
-        "mode": "mult_from_base",
-        "base": MED_ELEC_REQ_BASE,
-    },
-    "ed_elec_req": {
-        "label": "ED electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",
-        "fixed_arg": "ed_elec_req",
-        "model_kw": "ed_elec_req_mult",
-        "mode": "mult_from_base",
-        "base": ED_ELEC_REQ_BASE,
-    },
-    "cry_elec_req": {
-        "label": "CRY electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",
-        "fixed_arg": "cry_elec_req",
-        "model_kw": "cry_elec_req_mult",
-        "mode": "mult_from_base",
-        "base": CRY_ELEC_REQ_BASE,
-    },
-    "li_price_mult": {
-        "label": "Lithium price multiplier",
-        "fixed_arg": "li_price_mult",
-        "model_kw": "li_price_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "water_price_mult": {
-        "label": "Water price multiplier",
-        "fixed_arg": "water_price_mult",
-        "model_kw": "water_price_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "ro_elec_req_mult": {
-        "label": "RO electricity requirement multiplier",
-        "fixed_arg": "ro_elec_req_mult",
-        "model_kw": "ro_elec_req_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "med_elec_req_mult": {
-        "label": "MED electricity requirement multiplier",
-        "fixed_arg": "med_elec_req_mult",
-        "model_kw": "med_elec_req_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "ed_elec_req_mult": {
-        "label": "ED electricity requirement multiplier",
-        "fixed_arg": "ed_elec_req_mult",
-        "model_kw": "ed_elec_req_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "capex_ro_mult": {
-        "label": "RO capex multiplier",
-        "fixed_arg": "capex_ro_mult",
-        "model_kw": "capex_ro_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "capex_med_mult": {
-        "label": "MED capex multiplier",
-        "fixed_arg": "capex_med_mult",
-        "model_kw": "capex_med_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "capex_ed_mult": {
-        "label": "ED capex multiplier",
-        "fixed_arg": "capex_ed_mult",
-        "model_kw": "capex_ed_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "capex_cry_mult": {
-        "label": "CRY capex multiplier",
-        "fixed_arg": "capex_cry_mult",
-        "model_kw": "capex_cry_mult",
-        "mode": "mult_direct",
-        "base": None,
-    },
-    "capex_ro": {
-        "label": "RO capex (\\$/(m$^3$/day))",
-        "fixed_arg": "capex_ro",
-        "model_kw": "capex_ro_mult",
-        "mode": "mult_from_base",
-        "base": CAPEX_RO_BASE,
-    },
-    "capex_med": {
-        "label": "MED capex (\\$/(m$^3$/day))",
-        "fixed_arg": "capex_med",
-        "model_kw": "capex_med_mult",
-        "mode": "mult_from_base",
-        "base": CAPEX_MED_BASE,
-    },
-    "capex_ed": {
-        "label": "ED capex (\\$/(m$^3$/day))",
-        "fixed_arg": "capex_ed",
-        "model_kw": "capex_ed_mult",
-        "mode": "mult_from_base",
-        "base": CAPEX_ED_BASE,
-    },
-    "capex_cry": {
-        "label": "CRY capex (\\$/(m$^3$/day))",
-        "fixed_arg": "capex_cry",
-        "model_kw": "capex_cry_mult",
-        "mode": "mult_from_base",
-        "base": CAPEX_CRY_BASE,
-    },
+    "li_price":          {"label": "Lithium price ($/kg)",                                   "model_kw": "li_price",     "mode": "direct"},
+    "water_price":       {"label": "Water price (\\$/m$^3$)",                                "model_kw": "water_price",  "mode": "direct"},
+    "elec_price":        {"label": "Electricity price (\\$/kWh$_\\mathrm{e}$)",             "model_kw": "elec_price",   "mode": "direct"},
+    "salt_price":        {"label": "Salt price (\\$/kg)",                                    "model_kw": "salt_price",   "mode": "direct"},
+    "ro_elec_req":       {"label": "RO electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",  "model_kw": "ro_elec_req",  "mode": "direct"},
+    "med_elec_req":      {"label": "MED electricity requirement (kWh$_\\mathrm{e}$/m$^3$)", "model_kw": "med_elec_req", "mode": "direct"},
+    "ed_elec_req":       {"label": "ED electricity requirement (kWh$_\\mathrm{e}$/m$^3$)",  "model_kw": "ed_elec_req",  "mode": "direct"},
+    "cry_elec_req":      {"label": "CRY electricity requirement (kWh$_\\mathrm{e}$/m$^3$)", "model_kw": "cry_elec_req", "mode": "direct"},
+    "med_heat_req":      {"label": "MED heat requirement (kWh$_\\mathrm{th}$/m$^3$)",       "model_kw": "med_heat_req", "mode": "direct"},
+    "cry_heat_req":      {"label": "CRY heat requirement (kWh$_\\mathrm{th}$/m$^3$)",       "model_kw": "cry_heat_req", "mode": "direct"},
+    "capex_ro":          {"label": "RO capex (\\$/(m$^3$/day))",                             "model_kw": "capex_ro",     "mode": "direct"},
+    "capex_med":         {"label": "MED capex (\\$/(m$^3$/day))",                            "model_kw": "capex_med",    "mode": "direct"},
+    "capex_ed":          {"label": "ED capex (\\$/(m$^3$/day))",                             "model_kw": "capex_ed",     "mode": "direct"},
+    "capex_cry":         {"label": "CRY capex (\\$/(m$^3$/day))",                            "model_kw": "capex_cry",    "mode": "direct"},
+
+    "li_price_mult":     {"label": "Lithium price multiplier",               "model_kw": "li_price",     "mode": "mult"},
+    "water_price_mult":  {"label": "Water price multiplier",                 "model_kw": "water_price",  "mode": "mult"},
+    "ro_elec_req_mult":  {"label": "RO electricity requirement multiplier",  "model_kw": "ro_elec_req",  "mode": "mult"},
+    "med_elec_req_mult": {"label": "MED electricity requirement multiplier", "model_kw": "med_elec_req", "mode": "mult"},
+    "ed_elec_req_mult":  {"label": "ED electricity requirement multiplier",  "model_kw": "ed_elec_req",  "mode": "mult"},
+    "capex_ro_mult":     {"label": "RO capex multiplier",                    "model_kw": "capex_ro",     "mode": "mult"},
+    "capex_med_mult":    {"label": "MED capex multiplier",                   "model_kw": "capex_med",    "mode": "mult"},
+    "capex_ed_mult":     {"label": "ED capex multiplier",                    "model_kw": "capex_ed",     "mode": "mult"},
+    "capex_cry_mult":    {"label": "CRY capex multiplier",                   "model_kw": "capex_cry",    "mode": "mult"},
 }
 
 
@@ -345,11 +198,12 @@ PARAM_SPECS = {
 @dataclass
 class SweepConfig:
     """
-    All settings for one sweep. Replaces the old argparse Namespace; every
-    plotting/sweep function reads these as attributes (args.x_param, etc.).
+    All settings for one sweep. Every plotting/sweep function reads these as
+    attributes (args.x_param, etc.).
 
-    Fixed values (li_price, capex_ro, ...) are used for any parameter that is
-    NOT on the x or y axis.
+    overrides: values that differ from the model's DEFAULTS for this sweep,
+    e.g. {"capex_med": 900.0} or {"li_price_mult": 2.0}. Anything not listed
+    uses the model's DEFAULTS.
     """
 
     # --- Required -----------------------------------------------------------
@@ -359,34 +213,11 @@ class SweepConfig:
     y_param: str
     y_values: list
 
+    # --- Non-default parameter values --------------------------------------
+    overrides: dict = field(default_factory=dict)
+
     # --- Output -------------------------------------------------------------
     outdir: str = "heatmap_absolute_value_heat_share_matched_outputs"
-
-    # --- Fixed values, absolute units --------------------------------------
-    li_price: float = LI_PRICE_BASE
-    water_price: float = WATER_PRICE_BASE
-    elec_price: float = ELEC_PRICE_BASE
-    salt_price: float = SALT_PRICE_BASE
-    ro_elec_req: float = RO_ELEC_REQ_BASE
-    med_elec_req: float = MED_ELEC_REQ_BASE
-    ed_elec_req: float = ED_ELEC_REQ_BASE
-    cry_elec_req: float = CRY_ELEC_REQ_BASE
-    capex_ro: float = CAPEX_RO_BASE
-    capex_med: float = CAPEX_MED_BASE
-    capex_ed: float = CAPEX_ED_BASE
-    capex_cry: float = CAPEX_CRY_BASE
-
-    # --- Fixed values, multipliers -----------------------------------------
-    li_price_mult: float = 1.0
-    water_price_mult: float = 1.0
-    ro_elec_req_mult: float = 1.0
-    med_elec_req_mult: float = 1.0
-    ed_elec_req_mult: float = 1.0
-    cry_elec_req_mult: float = 1.0
-    capex_ro_mult: float = 1.0
-    capex_med_mult: float = 1.0
-    capex_ed_mult: float = 1.0
-    capex_cry_mult: float = 1.0
 
     # --- Thresholds ---------------------------------------------------------
     flow_tol: float = FLOW_TOL
@@ -400,14 +231,6 @@ class SweepConfig:
     debug: bool = False
 
     def __post_init__(self):
-        valid = sorted(PARAM_SPECS.keys())
-        for name in ("x_param", "y_param"):
-            val = getattr(self, name)
-            if val not in PARAM_SPECS:
-                raise ValueError(
-                    f"{name}={val!r} is not a known sweep parameter. "
-                    f"Choose from: {', '.join(valid)}"
-                )
         if self.x_param == self.y_param:
             raise ValueError("x_param and y_param must be different.")
 
@@ -416,12 +239,13 @@ class SweepConfig:
         if not self.x_values or not self.y_values:
             raise ValueError("x_values and y_values must each contain at least one value.")
 
+        self.overrides = dict(self.overrides or {})
         self.model_path = str(pathlib.Path(self.model_path).expanduser())
         self.outdir = str(pathlib.Path(self.outdir).expanduser())
 
 
 # =============================================================================
-# Optional command-line interface (kept for backwards compatibility)
+# Optional command-line interface
 # =============================================================================
 
 def config_from_cli(argv=None):
@@ -442,28 +266,10 @@ def config_from_cli(argv=None):
     parser.add_argument("--y-param", required=True, choices=sorted(PARAM_SPECS.keys()))
     parser.add_argument("--y-values", required=True, type=float, nargs="+")
 
-    parser.add_argument("--li-price", type=float, default=LI_PRICE_BASE)
-    parser.add_argument("--water-price", type=float, default=WATER_PRICE_BASE)
-    parser.add_argument("--elec-price", type=float, default=ELEC_PRICE_BASE)
-    parser.add_argument("--salt-price", type=float, default=SALT_PRICE_BASE)
-    parser.add_argument("--ro-elec-req", type=float, default=RO_ELEC_REQ_BASE)
-    parser.add_argument("--med-elec-req", type=float, default=MED_ELEC_REQ_BASE)
-    parser.add_argument("--ed-elec-req", type=float, default=ED_ELEC_REQ_BASE)
-
-    parser.add_argument("--li-price-mult", type=float, default=1.0)
-    parser.add_argument("--water-price-mult", type=float, default=1.0)
-    parser.add_argument("--ro-elec-req-mult", type=float, default=1.0)
-    parser.add_argument("--med-elec-req-mult", type=float, default=1.0)
-    parser.add_argument("--ed-elec-req-mult", type=float, default=1.0)
-    parser.add_argument("--capex-ro-mult", type=float, default=1.0)
-    parser.add_argument("--capex-med-mult", type=float, default=1.0)
-    parser.add_argument("--capex-ed-mult", type=float, default=1.0)
-    parser.add_argument("--capex-cry-mult", type=float, default=1.0)
-
-    parser.add_argument("--capex-ro", type=float, default=CAPEX_RO_BASE)
-    parser.add_argument("--capex-med", type=float, default=CAPEX_MED_BASE)
-    parser.add_argument("--capex-ed", type=float, default=CAPEX_ED_BASE)
-    parser.add_argument("--capex-cry", type=float, default=CAPEX_CRY_BASE)
+    # One optional flag per parameter (e.g. --capex-med 900, --li-price-mult 2).
+    # Flags left out use the model's DEFAULTS.
+    for name in PARAM_SPECS:
+        parser.add_argument("--" + name.replace("_", "-"), dest=name, type=float, default=None)
 
     parser.add_argument("--flow-tol", type=float, default=FLOW_TOL)
     parser.add_argument("--energy-tol", type=float, default=ENERGY_TOL)
@@ -473,7 +279,11 @@ def config_from_cli(argv=None):
     parser.add_argument("--verbose-model-output", action="store_true")
     parser.add_argument("--debug", action="store_true")
 
-    return SweepConfig(**vars(parser.parse_args(argv)))
+    ns = vars(parser.parse_args(argv))
+    overrides = {name: ns.pop(name) for name in PARAM_SPECS if ns.get(name) is not None}
+    for name in PARAM_SPECS:
+        ns.pop(name, None)
+    return SweepConfig(overrides=overrides, **ns)
 
 
 # =============================================================================
@@ -537,71 +347,65 @@ def format_value_label(x, param_name, show_times_symbol=False):
 
 
 def axis_label(param_name):
-    return PARAM_SPECS[param_name]["label"]
+    return PARAM_SPECS.get(param_name, {}).get("label", param_name)
 
 
-def convert_param_to_model_kw(param_name, value):
-    spec = PARAM_SPECS[param_name]
-    mode = spec["mode"]
+
+def resolve_param(param_name, value, defaults):
+    """
+    Translate a sweep/override parameter into (model DEFAULTS name, model value).
+    "_mult" parameters are scaled from the model's DEFAULTS value.
+    """
+    spec = PARAM_SPECS.get(param_name)
+    if spec is None:
+        if param_name in defaults:
+            return param_name, float(value)
+        raise ValueError(
+            f"Unknown parameter {param_name!r}. Valid names: "
+            f"{', '.join(sorted(set(PARAM_SPECS) | set(defaults)))}"
+        )
+
     model_kw = spec["model_kw"]
-
-    if mode in ["direct", "mult_direct"]:
+    if model_kw not in defaults:
+        raise ValueError(f"{param_name!r} needs {model_kw!r}, which is not in the model's DEFAULTS.")
+    if spec["mode"] == "direct":
         return model_kw, float(value)
-    if mode == "mult_from_base":
-        base = spec["base"]
-        if base is None or abs(base) < 1e-12:
-            raise ValueError(f"Cannot convert {param_name}; invalid base {base}.")
-        return model_kw, float(value) / float(base)
-
-    raise ValueError(f"Unknown parameter conversion mode: {mode}")
+    if spec["mode"] == "mult":
+        return model_kw, float(value) * float(defaults[model_kw])
+    raise ValueError(f"Unknown parameter mode: {spec['mode']}")
 
 
-def fixed_value_for_param(args, param_name):
-    spec = PARAM_SPECS[param_name]
-    return getattr(args, spec["fixed_arg"])
+def check_config_against_model(args, defaults):
+    """Fail early on typos or on two settings that control the same model value."""
+    for name in [args.x_param, args.y_param, *args.overrides]:
+        resolve_param(name, 1.0, defaults)
+
+    x_kw, _ = resolve_param(args.x_param, 1.0, defaults)
+    y_kw, _ = resolve_param(args.y_param, 1.0, defaults)
+    if x_kw == y_kw:
+        raise ValueError(f"x_param and y_param both set {x_kw!r}.")
+    for name in args.overrides:
+        kw, _ = resolve_param(name, 1.0, defaults)
+        if kw in (x_kw, y_kw):
+            raise ValueError(f"Override {name!r} sets {kw!r}, which is already on an axis.")
 
 
-def selected_model_value(args, selected_values, absolute_name, multiplier_name):
-    if args.x_param == absolute_name or args.y_param == absolute_name:
-        _, model_val = convert_param_to_model_kw(absolute_name, selected_values[absolute_name])
-        return model_val
-    if args.x_param == multiplier_name or args.y_param == multiplier_name:
-        _, model_val = convert_param_to_model_kw(multiplier_name, selected_values[multiplier_name])
-        return model_val
-    _, model_val = convert_param_to_model_kw(absolute_name, selected_values[absolute_name])
-    return model_val
+def build_model_kwargs(args, defaults, x_value, y_value):
+    """
+    Model keyword arguments for one cell: overrides first, then the two axis
+    values. Returns (model_kwargs, selected_values), where selected_values is
+    the full parameter set the model will use (DEFAULTS + changes).
+    """
+    model_kwargs = {}
+    for name, value in args.overrides.items():
+        kw, val = resolve_param(name, value, defaults)
+        model_kwargs[kw] = val
+    for name, value in [(args.x_param, x_value), (args.y_param, y_value)]:
+        kw, val = resolve_param(name, value, defaults)
+        model_kwargs[kw] = val
 
-
-def selected_capex_model_value(args, selected_values, absolute_name, multiplier_name):
-    if args.x_param == absolute_name or args.y_param == absolute_name:
-        _, model_val = convert_param_to_model_kw(absolute_name, selected_values[absolute_name])
-        return model_val
-    if args.x_param == multiplier_name or args.y_param == multiplier_name:
-        _, model_val = convert_param_to_model_kw(multiplier_name, selected_values[multiplier_name])
-        return model_val
-    _, model_val = convert_param_to_model_kw(multiplier_name, selected_values[multiplier_name])
-    return model_val
-
-
-def build_model_kwargs(args, x_value, y_value):
-    selected_values = {param_name: fixed_value_for_param(args, param_name) for param_name in PARAM_SPECS}
-    selected_values[args.x_param] = x_value
-    selected_values[args.y_param] = y_value
-
-    model_kwargs = {
-        "li_price_mult": selected_model_value(args, selected_values, "li_price", "li_price_mult"),
-        "water_price_mult": selected_model_value(args, selected_values, "water_price", "water_price_mult"),
-        "ro_elec_req_mult": selected_model_value(args, selected_values, "ro_elec_req", "ro_elec_req_mult"),
-        "med_elec_req_mult": selected_model_value(args, selected_values, "med_elec_req", "med_elec_req_mult"),
-        "ed_elec_req_mult": selected_model_value(args, selected_values, "ed_elec_req", "ed_elec_req_mult"),
-        "capex_ro_mult": selected_capex_model_value(args, selected_values, "capex_ro", "capex_ro_mult"),
-        "capex_med_mult": selected_capex_model_value(args, selected_values, "capex_med", "capex_med_mult"),
-        "capex_ed_mult": selected_capex_model_value(args, selected_values, "capex_ed", "capex_ed_mult"),
-        "capex_cry_mult": selected_capex_model_value(args, selected_values, "capex_cry", "capex_cry_mult"),
-        "salt_price": selected_values["salt_price"],
-        "elec_price": selected_values["elec_price"],
-        "return_model": True,
-    }
+    selected_values = {**defaults, **model_kwargs}
+    model_kwargs["return_model"] = True
     return model_kwargs, selected_values
 
 
@@ -622,36 +426,20 @@ def load_steady_model(model_path):
 
     if not hasattr(mod, "main"):
         raise RuntimeError(f"Could not find main() in {model_path}.")
+    if not isinstance(getattr(mod, "DEFAULTS", None), dict):
+        raise RuntimeError(f"Could not find a DEFAULTS dictionary in {model_path}.")
     return mod
 
 
-def accepted_main_kwargs(main_func, candidate_kwargs):
-    sig = inspect.signature(main_func)
-    params = sig.parameters
-    accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if accepts_kwargs:
-        return candidate_kwargs.copy()
 
-    dropped = sorted(key for key in candidate_kwargs if key not in params)
-    if dropped and not getattr(accepted_main_kwargs, "_warned", False):
-        print(
-            "    WARNING: the model's main() does not accept these arguments, so they "
-            f"are being ignored: {', '.join(dropped)}\n"
-            "    If one of them is a swept parameter, every cell will look the same."
-        )
-        accepted_main_kwargs._warned = True
-    return {key: val for key, val in candidate_kwargs.items() if key in params}
-
-
-def call_model(mod, candidate_kwargs, verbose_model_output=False):
-    kwargs = accepted_main_kwargs(mod.main, candidate_kwargs)
+def call_model(mod, model_kwargs, verbose_model_output=False):
     if verbose_model_output:
-        return mod.main(**kwargs)
+        return mod.main(**model_kwargs)
 
     stdout_buffer = io.StringIO()
     stderr_buffer = io.StringIO()
     with contextlib.redirect_stdout(stdout_buffer), contextlib.redirect_stderr(stderr_buffer):
-        result = mod.main(**kwargs)
+        result = mod.main(**model_kwargs)
     return result
 
 
@@ -907,12 +695,13 @@ def extract_run_row(result, args, x_value, y_value, selected_values, model_kwarg
 # =============================================================================
 # Run sweep
 # =============================================================================
-
 def run_sweep(args):
     outdir = make_outdir(args.outdir)
     model_path = pathlib.Path(args.model_path).resolve()
 
     mod = load_steady_model(model_path)
+    defaults = mod.DEFAULTS
+    check_config_against_model(args, defaults)
 
     rows = []
     total_runs = len(args.x_values) * len(args.y_values)
@@ -925,13 +714,14 @@ def run_sweep(args):
     print(f"Runs: {total_runs}")
     print(f"X-axis: {args.x_param} = {args.x_values}")
     print(f"Y-axis: {args.y_param} = {args.y_values}")
+    print(f"Overrides: {args.overrides if args.overrides else 'none (model DEFAULTS)'}")
 
     for y_value in args.y_values:
         for x_value in args.x_values:
             run_counter += 1
             print(f"[{run_counter:>3}/{total_runs}] {args.x_param}={x_value}, {args.y_param}={y_value}")
             try:
-                model_kwargs, selected_values = build_model_kwargs(args, x_value=x_value, y_value=y_value)
+                model_kwargs, selected_values = build_model_kwargs(args, defaults, x_value=x_value, y_value=y_value)
                 result = call_model(mod, model_kwargs, verbose_model_output=args.verbose_model_output)
                 row = extract_run_row(
                     result=result,
