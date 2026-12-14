@@ -1,4 +1,4 @@
-FROM gurobi/optimizer:11.0.3
+FROM gurobi/optimizer:13.0.3
 
 RUN apt-get update && apt-get install -y python3-pip
 
@@ -9,8 +9,8 @@ RUN pip3 install --no-cache-dir \
     CoolProp \
     scipy \
     openpyxl \
-    pyomo \
-    gurobipy==11.0.3
+    pyomo==6.10.1 \
+    gurobipy==13.0.3
 
 ENV GUROBI_HOME=/opt/gurobi/linux
 ENV PATH="${GUROBI_HOME}/bin:${PATH}"

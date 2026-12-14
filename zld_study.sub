@@ -1,5 +1,5 @@
 universe = docker
-docker_image = jfowler5/neup-zld:beta-test
+docker_image = jfowler5/neup_zld:0.0.1
 requirements = (HasCHTCSoftware == true)
 concurrency_limits = GUROBI:1
 
