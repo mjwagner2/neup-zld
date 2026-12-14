@@ -25,6 +25,7 @@ from dynamic_heatmaps import SweepConfig, run
 
 # Define important paths
 HERE = pathlib.Path(__file__).resolve().parent
+OUTPUT_PATH = "results/plots/heatmaps"
 MODEL_PATH = "src/neup_zld/core/zld_steady.py"
 
 
@@ -53,7 +54,7 @@ ED_ELEC = [1., 1.5, 2., 2.5, 3., 3.5, 4., 4.5, 5., 7.5, 10.]
 def sweep(name, x_param, x_values, y_param, y_values, overrides=None, **options):
     return SweepConfig(
         model_path=MODEL_PATH,
-        outdir=HERE / "outputs" / name,
+        outdir=OUTPUT_PATH + "/" + name,
         x_param=x_param, x_values=x_values,
         y_param=y_param, y_values=y_values,
         overrides=overrides or {},
@@ -62,8 +63,8 @@ def sweep(name, x_param, x_values, y_param, y_values, overrides=None, **options)
 
 
 SWEEPS = [
-    # sweep("water_vs_li_1", "water_price", WATER, "li_price", LI), # Version 1
-    sweep("water_vs_li_2", "water_price", WATER, "li_price", LI, overrides=PREVIOUS_FILE_VALUES), # Version 2
+    sweep("water_vs_li", "water_price", WATER, "li_price", LI), # Version 1
+    # sweep("water_vs_li_2", "water_price", WATER, "li_price", LI, overrides=PREVIOUS_FILE_VALUES), # Version 2
     # sweep("EDelec_vs_li", "ed_elec_req", ED_ELEC, "li_price", LI),
 
     # Examples:

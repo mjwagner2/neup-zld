@@ -9,9 +9,10 @@ sweeps/
 src/neup_zld/sweeps
 src/neup_zld/results
 liz_graphics/
-_archive_files/
+_archive_scripts/
 results/
-plotting/outputs
+results_archive/
+post_processing/outputs
 
 ## Python .gitignore template file defaults:
 
