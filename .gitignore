@@ -14,6 +14,9 @@ results/
 results_archive/
 post_processing/outputs
 
+# HTC-side files
+logs
+
 ## Python .gitignore template file defaults:
 
 # Byte-compiled / optimized / DLL files
